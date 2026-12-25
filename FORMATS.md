@@ -1,0 +1,23 @@
+# Stored formats
+
+The exact bytes WhisperCore writes: every key derivation, sealed format and Keychain account. This is for someone checking the code against its description, or reading the data without the library.
+
+These are read back for as long as the data exists. Changing any of them needs a new version byte, with the old one still opened. The tests pin each one against values computed independently in Python, or, for the key record proof, passcode records, a version 3 passcode slot and an inbox envelope, against bytes captured once (`FrozenFormatTests`, `PassVaultKEMFixture`). Apps have shipped with them: never change a pinned value to make a test pass.
+
+- **Derived key:** HKDF-SHA512, empty salt, info `"tapmoko/v1/" || purpose || 0x00 || context`, 32 bytes.
+- **Fingerprint:** HKDF-SHA512, empty salt, info `"tapmoko/v1/fingerprint"`, first 8 bytes.
+- **Sealed blob v1:** `0x01 || fingerprint (8) || nonce (12) || ciphertext || tag (16)`. AES-256-GCM. Associated data `0x01 || fingerprint || context`. Plaintext is a 4-byte big-endian length, the payload, then zero padding.
+- **Exported sealing key:** `fingerprint (8) || key (32)`.
+- **Inbox key pair:** the X-Wing private key whose 32-byte seed is the derived key for the purpose with context `0x01` (the algorithm byte).
+- **Inbox public key v1:** `0x01 || algorithm (1) || raw public key`. Algorithm `0x01` is X-Wing (ML-KEM-768 with X25519), 1216 bytes. Its key id is the first 8 bytes of the SHA-256 of all of it.
+- **Inbox envelope v1:** `0x01 || algorithm (1) || key id (8) || encapsulated key || ciphertext || tag (16)`. Algorithm `0x01` is HPKE base mode with X-Wing, HKDF-SHA256 and AES-256-GCM, with a 1120-byte encapsulated key. HPKE info `"tapmoko/v1/inbox" || 0x00 || context`. Associated data is the first 10 bytes. Plaintext as in a sealed blob.
+- **Recovery phrase:** BIP-39 English, 256 bits plus an 8-bit SHA-256 checksum, 24 words.
+- **Key code:** `<scheme>:key:v1:` then the 32 key bytes in unpadded Base64URL.
+- **PassVault slot v1:** PBKDF2-HMAC-SHA512 of the NFKC passphrase with the slot's salt gives 64 bytes. HKDF-SHA512 of those bytes followed by the Keychain secret, salted with the same salt, info `"tapmoko/v1/passvault.unlock" || slotID`, gives the unlock key. The wrapped key is `0x01 || nonce (12) || AES-256-GCM(root key) || tag (16)`, with associated data `0x01 || vaultID || slotID`.
+- **PassVault slot v2:** as v1, with the 32-byte P-256 shared secret of the device's enclave key and a fresh peer key appended to the HKDF input (stretched passphrase, then Keychain secret, then shared secret), and info `"tapmoko/v1/passvault.unlock.enclave" || slotID`. The peer's private half is thrown away. The wrapped key is `0x02 || peer public key (65, X9.63 uncompressed) || nonce (12) || AES-256-GCM(root key) || tag (16)`, with associated data `0x02 || vaultID || slotID`.
+- **PassVault slot v3:** as v2, with a 32-byte secret encapsulated to the device's ML-KEM-1024 enclave key appended to the HKDF input after the P-256 shared secret, and info `"tapmoko/v1/passvault.unlock.enclave-kem" || slotID`. The wrapped key is `0x03 || peer public key (65) || encapsulated secret (1568) || nonce (12) || AES-256-GCM(root key) || tag (16)`, with associated data `0x03 || vaultID || slotID || peer public key || encapsulated secret`.
+- **PassVault secret ID:** HKDF-SHA512 of the Keychain secret, empty salt, info `"tapmoko/v1/passvault.secret-id"`, first 8 bytes. Stored with each slot in a `PassVaultStore.Record`.
+- **Key record proof:** HMAC-SHA256 of `fingerprint || replaced fingerprint`, keyed with the replaced key's derived key for `"keyrecord.replaces"` (empty context). Apps store a `KeyRecord`'s four fields themselves.
+- **Passcode records:** `[PasscodeRecord]` as `JSONEncoder` writes it with its default strategies: keys `record` (`slot`: `id`, `salt`, `iterations`, `wrappedKey`; and `secretID`), `kind` (`"pin"` or `"password"`) and `createdAt` (seconds since 2001). Data is Base64.
+- **PassVaultStore Keychain accounts:** `passvault.<vault UUID>.secret.local`, `passvault.<vault UUID>.enclave-key.local` and `passvault.<vault UUID>.enclave-kem-key.local` (the `dataRepresentation` of the Secure Enclave's P-256 and ML-KEM-1024 keys) and `passvault.<vault UUID>.lockout`. `KeychainPasscodeRecordStore` keeps the records as a JSON array under `passvault.<vault UUID>.records`. All device-only.
+- **VaultLock Keychain accounts:** `vaultlock.<vault UUID>.biometric-key` (the raw 32-byte root key, device-only, `biometryCurrentSet`) and `vaultlock.<vault UUID>.biometric-lock` (present while Face ID locks on its own).
