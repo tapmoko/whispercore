@@ -2,6 +2,8 @@
 
 WhisperCore is the encryption behind the TapMoko apps. It is a Swift package that lets an app keep a user's data private: the data is locked on the device before it is saved or synced, and only the user's own key opens it. Whoever stores or carries the data, such as iCloud, sees only sealed bytes.
 
+It is used in [Letterspace](https://letterspace.app), an end-to-end encrypted notes app for iPhone, iPad and Mac, to seal notes, pictures and files before they are saved or synced.
+
 ## What it does
 
 - **One key per user.** Each user gets one random key. Everything the app protects is locked with keys worked out from it, a separate one for each kind of data.
